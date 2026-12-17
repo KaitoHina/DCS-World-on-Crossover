@@ -2,6 +2,8 @@
 
 One setup tool now applies and checks the complete local compatibility recipe: **D3DMetal, the CrossOver DLSS bridge, MSync, DLL overrides, the guarded renderer patch, startup preferences, the multiplayer coalition/slot VoiceChat guard, and the Apache cockpit font dependency**. Use `setup_dcs_crossover.py` directly or the accompanying `Install DCS CrossOver.command` launcher. No separate patch installers are needed.
 
+For the DCS 2.9.34.31370 patch and existing-bottle instructions, see the [Traditional Chinese guide](DCS-2.9.34.31370-D3DMetal.md).
+
 ## Clean install using the script
 
 1. Install and activate CrossOver in `/Applications/CrossOver.app`. You also need **Python 3.9 or newer**. The launcher uses an existing Python installation; if none is available, install the macOS package from [python.org](https://www.python.org/downloads/macos/). Homebrew is optional.
