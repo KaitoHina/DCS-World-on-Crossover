@@ -34,14 +34,22 @@ SLOT_SIGNATURE = b'function onPlayerChangeSlot(id)'
 SLOT_GUARD = (b'\t-- VoiceChat may be unavailable under Wine/CrossOver.\n'
               b'\tif voice_chat == nil then\n\t\treturn\n\tend\n')
 SLOT_BODY = b'\tif ((DCS.isMultiplayer() == true) and (DCS.isTrackPlaying() ~= true)) then'
-D3DM_ORIGINAL_SHA256 = 'e66f5b1c8a2f22b909ddeddbd3e12049a58962035aeb544b32e5314509c54ae3'
-D3DM_PATCHED_SHA256 = '389ffe5eb81341092ce3004eb4b86bfbfe3b7cf3dfb143b212223e7e8e968697'
 D3DM_OFFSET = 0x1A83F
 D3DM_ORIGINAL_BYTES = bytes.fromhex('488b8c24980000004885c97462')
 D3DM_PATCHED_BYTES = bytes.fromhex('85c0786b488b8c249800000090')
-D3DM_BACKUP_SUFFIX = '.d3dmetal-original-2.9.30.28738'
-# Integrated from the user-supplied DCS-D3DMetal-Patch-2.9.30.28738.zip.
-# ZIP SHA-256: 48451e6251f62f4b4b1c68f6046969c5bb62eecc0ed8dbb0e0e6069456e25ef9
+D3DM_RENDERERS = (
+    {'version': '2.9.30.28738',
+     'original': 'e66f5b1c8a2f22b909ddeddbd3e12049a58962035aeb544b32e5314509c54ae3',
+     'patched': '389ffe5eb81341092ce3004eb4b86bfbfe3b7cf3dfb143b212223e7e8e968697'},
+    {'version': '2.9.34.31370',
+     'original': '0b168b941975d87d27440036fbcb8469e06e31d89f03fee0bd1641cf209b5b49',
+     'patched': '514879d6dc11ce6ef804bfdb864351339bb0e0aa5c0472e86596e927397ad40b',
+     'function': 'a7d1f79b6854839fac96dd6b55fa17653cfef80955b3a7c058c144e793188c2e'},
+)
+# The 2.9.30 patch came from DCS-D3DMetal-Patch-2.9.30.28738.zip
+# (SHA-256: 48451e6251f62f4b4b1c68f6046969c5bb62eecc0ed8dbb0e0e6069456e25ef9).
+D3DM_FUNCTION_START = 0x1A820
+D3DM_FUNCTION_END = 0x1A8B6
 COMPILERS = {
     'system32': ('d3dcompiler_47.dll',
                  '4432bbd1a390874f3f0a503d45cc48d346abc3a8c0213c289f4b615bf0ee84f3'),
@@ -170,22 +178,33 @@ def patch_multiplayer(data):
     return before + guard + body
 
 
-def patch_d3dmetal(data):
-    """Guard QueryInterface's HRESULT in the exact supported DCS renderer only."""
+def d3dmetal_renderer(data):
     digest = hashlib.sha256(data).hexdigest()
-    if digest == D3DM_PATCHED_SHA256:
+    return next((item for item in D3DM_RENDERERS
+                 if digest in (item['original'], item['patched'])), None)
+
+
+def patch_d3dmetal(data):
+    """Guard QueryInterface's HRESULT in a verified DCS renderer only."""
+    digest = hashlib.sha256(data).hexdigest()
+    renderer = d3dmetal_renderer(data)
+    if renderer is None:
+        versions = ', '.join(item['version'] for item in D3DM_RENDERERS)
+        raise SetupError('Unsupported dx11backend.dll for the D3DMetal patch. Nothing was patched. '
+                         'Only the verified DCS ' + versions + ' renderers are supported; '
+                         'do not copy an older DLL over an update. Use --graphics dxmt to skip this patch.')
+    if digest == renderer['patched']:
         if data[D3DM_OFFSET:D3DM_OFFSET + len(D3DM_PATCHED_BYTES)] != D3DM_PATCHED_BYTES:
             raise SetupError('D3DMetal patch bytes do not match their checksum record.')
         return data
-    if digest != D3DM_ORIGINAL_SHA256:
-        raise SetupError('Unsupported dx11backend.dll for the D3DMetal patch. Nothing was patched. '
-                         'Only the verified DCS 2.9.30.28738 renderer is supported; '
-                         'do not copy an older DLL over an update. Use --graphics dxmt to skip this patch.')
+    if ('function' in renderer and
+            hashlib.sha256(data[D3DM_FUNCTION_START:D3DM_FUNCTION_END]).hexdigest() != renderer['function']):
+        raise SetupError('D3DMetal renderer function checksum does not match; nothing was patched.')
     if data[D3DM_OFFSET:D3DM_OFFSET + len(D3DM_ORIGINAL_BYTES)] != D3DM_ORIGINAL_BYTES:
         raise SetupError('D3DMetal patch location does not match; nothing was patched.')
     patched = (data[:D3DM_OFFSET] + D3DM_PATCHED_BYTES
                + data[D3DM_OFFSET + len(D3DM_ORIGINAL_BYTES):])
-    if hashlib.sha256(patched).hexdigest() != D3DM_PATCHED_SHA256:
+    if hashlib.sha256(patched).hexdigest() != renderer['patched']:
         raise SetupError('D3DMetal patched renderer checksum does not match; nothing was patched.')
     return patched
 
@@ -603,6 +622,26 @@ class Setup:
                 return True, backup.read_bytes()
         return False, None
 
+    def experimental_renderer_backup(self, target, renderer):
+        """Accept the earlier 2.9.34 test backup only with its matching receipt."""
+        if renderer['version'] != '2.9.34.31370':
+            return None
+        folder = self.bottle / '.dcs-crossover-setup/experimental-renderer-2.9.34.31370'
+        if folder.is_symlink() or not folder.resolve().is_relative_to(self.bottle):
+            raise SetupError('Refusing a linked experimental renderer backup directory.')
+        for receipt in sorted(folder.glob('*/receipt.json'), reverse=True):
+            backup = receipt.parent / 'dx11backend.dll'
+            if receipt.parent.is_symlink() or receipt.is_symlink() or backup.is_symlink():
+                raise SetupError('Refusing a linked experimental renderer backup.')
+            record = json.loads(receipt.read_text())
+            if (record.get('version') != renderer['version'] or record.get('target') != str(target) or
+                    record.get('original_sha256') != renderer['original'] or
+                    record.get('patched_sha256') != renderer['patched']):
+                continue
+            if backup.is_file():
+                return backup.read_bytes()
+        return None
+
     def undo_compatibility(self, dry_run=False):
         game = find_game(self.bottle, self.args.game_dir)
         target = game / MULTIPLAYER_FILE
@@ -616,12 +655,16 @@ class Setup:
             raise SetupError('Refusing a linked dx11backend.dll.')
         if renderer.is_file():
             current = renderer.read_bytes()
-            if hashlib.sha256(current).hexdigest() == D3DM_PATCHED_SHA256:
+            version = d3dmetal_renderer(current)
+            if version is not None and hashlib.sha256(current).hexdigest() == version['patched']:
                 found, saved = self.backup_original(renderer, current)
-                legacy = renderer.with_name(renderer.name + D3DM_BACKUP_SUFFIX)
+                legacy = renderer.with_name(renderer.name + '.d3dmetal-original-' + version['version'])
                 if not found and legacy.is_file() and not legacy.is_symlink():
                     found, saved = True, legacy.read_bytes()
-                if not found or saved is None or hashlib.sha256(saved).hexdigest() != D3DM_ORIGINAL_SHA256:
+                if not found and saved is None:
+                    saved = self.experimental_renderer_backup(renderer, version)
+                    found = saved is not None
+                if not found or saved is None or hashlib.sha256(saved).hexdigest() != version['original']:
                     raise SetupError('No matching original D3DMetal renderer backup; nothing changed.')
                 plan.append((renderer, saved))
                 config = self.bottle / 'cxbottle.conf'
@@ -1004,7 +1047,8 @@ def main(argv=None):
                 if renderer.is_symlink():
                     raise SetupError('Refusing a linked dx11backend.dll.')
                 patch_d3dmetal(renderer.read_bytes())
-                print('Renderer checksum matches the supported DCS 2.9.30.28738 original/patch.')
+                print('Renderer checksum matches the supported DCS ' +
+                      d3dmetal_renderer(renderer.read_bytes())['version'] + ' original/patch.')
             except SetupError:
                 if (setup.bottle / 'cxbottle.conf').exists() and not args.install:
                     raise

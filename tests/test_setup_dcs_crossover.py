@@ -90,12 +90,22 @@ class BottleTests(unittest.TestCase):
         self.renderer_original = b'fixture renderer' + b'\0' * (setup.D3DM_OFFSET - 16) + setup.D3DM_ORIGINAL_BYTES + b'end'
         self.renderer_patched = (self.renderer_original[:setup.D3DM_OFFSET] + setup.D3DM_PATCHED_BYTES
                                  + self.renderer_original[setup.D3DM_OFFSET + len(setup.D3DM_ORIGINAL_BYTES):])
+        self.renderer_new_original = (b'fixture renderer 2.9.34' + b'\0' * (setup.D3DM_OFFSET - 23)
+                                      + setup.D3DM_ORIGINAL_BYTES + b'end')
+        self.renderer_new_patched = (self.renderer_new_original[:setup.D3DM_OFFSET] + setup.D3DM_PATCHED_BYTES
+                                     + self.renderer_new_original[setup.D3DM_OFFSET + len(setup.D3DM_ORIGINAL_BYTES):])
         self.renderer.write_bytes(self.renderer_original)
-        for name, data in (('D3DM_ORIGINAL_SHA256', self.renderer_original),
-                           ('D3DM_PATCHED_SHA256', self.renderer_patched)):
-            override = patch.object(setup, name, hashlib.sha256(data).hexdigest())
-            override.start()
-            self.addCleanup(override.stop)
+        renderers = (
+            {'version': '2.9.30.28738', 'original': hashlib.sha256(self.renderer_original).hexdigest(),
+             'patched': hashlib.sha256(self.renderer_patched).hexdigest()},
+            {'version': '2.9.34.31370', 'original': hashlib.sha256(self.renderer_new_original).hexdigest(),
+             'patched': hashlib.sha256(self.renderer_new_patched).hexdigest(),
+             'function': hashlib.sha256(self.renderer_new_original[
+                 setup.D3DM_FUNCTION_START:setup.D3DM_FUNCTION_END]).hexdigest()},
+        )
+        override = patch.object(setup, 'D3DM_RENDERERS', renderers)
+        override.start()
+        self.addCleanup(override.stop)
         self.multiplayer.write_bytes(slot_source(b'\r\n'))
         self.options = self.profile / 'Config/options.lua'
         self.original_options = ('-- preserve this comment\r\noptions = {\r\n'
@@ -253,6 +263,16 @@ class BottleTests(unittest.TestCase):
         self.assertEqual(setup.conf_values((self.root / 'cxbottle.conf').read_text(),
                                           'EnvironmentVariables')['CX_GRAPHICS_BACKEND'], 'dxmt')
 
+    def test_new_renderer_is_patched_checked_and_restored_from_manifest(self):
+        self.renderer.write_bytes(self.renderer_new_original)
+        self.args.graphics = 'd3dmetal'
+        self.configured()
+        self.assertEqual(self.renderer.read_bytes(), self.renderer_new_patched)
+        with patch.object(setup, 'dependency_problems', return_value=[]):
+            self.assertEqual(self.instance().check(), 0)
+        self.instance().undo_compatibility()
+        self.assertEqual(self.renderer.read_bytes(), self.renderer_new_original)
+
     def test_unknown_renderer_blocks_entire_d3dmetal_configuration(self):
         self.args.graphics = 'd3dmetal'
         self.renderer.write_bytes(b'updated renderer; do not patch')
@@ -262,14 +282,21 @@ class BottleTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_d3dmetal_patch_requires_expected_bytes_and_result_hash(self):
-        self.assertEqual(setup.patch_d3dmetal(self.renderer_original), self.renderer_patched)
-        self.assertEqual(setup.patch_d3dmetal(self.renderer_patched), self.renderer_patched)
+        for original, patched in ((self.renderer_original, self.renderer_patched),
+                                  (self.renderer_new_original, self.renderer_new_patched)):
+            self.assertEqual(setup.patch_d3dmetal(original), patched)
+            self.assertEqual(setup.patch_d3dmetal(patched), patched)
         with patch.object(setup, 'D3DM_OFFSET', setup.D3DM_OFFSET + 1):
             with self.assertRaisesRegex(setup.SetupError, 'location'):
                 setup.patch_d3dmetal(self.renderer_original)
-        with patch.object(setup, 'D3DM_PATCHED_SHA256', 'wrong'):
+        broken = (dict(setup.D3DM_RENDERERS[0], patched='wrong'), setup.D3DM_RENDERERS[1])
+        with patch.object(setup, 'D3DM_RENDERERS', broken):
             with self.assertRaisesRegex(setup.SetupError, 'checksum'):
                 setup.patch_d3dmetal(self.renderer_original)
+        broken = (setup.D3DM_RENDERERS[0], dict(setup.D3DM_RENDERERS[1], function='wrong'))
+        with patch.object(setup, 'D3DM_RENDERERS', broken):
+            with self.assertRaisesRegex(setup.SetupError, 'function checksum'):
+                setup.patch_d3dmetal(self.renderer_new_original)
 
     def test_d3dmetal_undo_requires_matching_backup_and_preserves_updated_renderer(self):
         self.args.graphics = 'd3dmetal'
@@ -287,10 +314,43 @@ class BottleTests(unittest.TestCase):
 
     def test_d3dmetal_undo_accepts_friend_patch_backup(self):
         self.renderer.write_bytes(self.renderer_patched)
-        self.renderer.with_name(self.renderer.name + setup.D3DM_BACKUP_SUFFIX).write_bytes(self.renderer_original)
+        self.renderer.with_name(self.renderer.name + '.d3dmetal-original-2.9.30.28738').write_bytes(
+            self.renderer_original)
         self.configured()
         self.instance().undo_compatibility()
         self.assertEqual(self.renderer.read_bytes(), self.renderer_original)
+
+    def test_new_renderer_check_and_experimental_backup_undo(self):
+        self.renderer.write_bytes(self.renderer_new_patched)
+        self.args.graphics = 'd3dmetal'
+        self.configured()
+        with patch.object(setup, 'dependency_problems', return_value=[]):
+            self.assertEqual(self.instance().check(), 0)
+        folder = (self.root / '.dcs-crossover-setup/experimental-renderer-2.9.34.31370'
+                  / '20261217T155640Z')
+        folder.mkdir(parents=True)
+        (folder / 'dx11backend.dll').write_bytes(self.renderer_new_original)
+        (folder / 'receipt.json').write_text(json.dumps({
+            'version': '2.9.34.31370', 'target': str(self.renderer),
+            'original_sha256': hashlib.sha256(self.renderer_new_original).hexdigest(),
+            'patched_sha256': hashlib.sha256(self.renderer_new_patched).hexdigest()}))
+        self.instance().undo_compatibility()
+        self.assertEqual(self.renderer.read_bytes(), self.renderer_new_original)
+
+    def test_experimental_backup_requires_matching_receipt_and_original(self):
+        self.renderer.write_bytes(self.renderer_new_patched)
+        self.configured()
+        folder = (self.root / '.dcs-crossover-setup/experimental-renderer-2.9.34.31370'
+                  / '20261217T155640Z')
+        folder.mkdir(parents=True)
+        (folder / 'dx11backend.dll').write_bytes(b'wrong original')
+        (folder / 'receipt.json').write_text(json.dumps({
+            'version': '2.9.34.31370', 'target': str(self.renderer),
+            'original_sha256': hashlib.sha256(self.renderer_new_original).hexdigest(),
+            'patched_sha256': hashlib.sha256(self.renderer_new_patched).hexdigest()}))
+        with self.assertRaisesRegex(setup.SetupError, 'No matching original'):
+            self.instance().undo_compatibility()
+        self.assertEqual(self.renderer.read_bytes(), self.renderer_new_patched)
 
     def test_wizard_supports_combined_setup_and_undo_preview(self):
         self.configured()

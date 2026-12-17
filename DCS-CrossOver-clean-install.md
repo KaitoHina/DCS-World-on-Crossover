@@ -4,7 +4,7 @@ One setup tool now applies and checks the complete local compatibility recipe: *
 
 The original DXMT startup recipe was exercised on an **M4 Max, macOS 27.0, CrossOver 26.3.0.39832, and standalone DCS 2.9.30.28738**. On 16 October, native logging identified a DXMT/Metal assertion during Apache cockpit loading: `Dual source blending is used in combination with multiple render targets`. Installing Segoe UI Symbol did not resolve it. Unpatched D3DMetal instead crashed during renderer initialization. The supplied `DCS-D3DMetal-Patch-2.9.30.28738.zip` fixes an unchecked optional debug-interface query in that exact renderer; its hash and instructions were verified against this installation and the fix is now integrated here. The supplied guide reports a Su-25T training cockpit with D3DMetal and DLSS Quality on another M3 Max; that report does not establish Apache multiplayer compatibility on this machine.
 
-The logged D3DMetal retry with this guard passed the previous initialization failure and reported DLSS initialization on 16 October. **The user then confirmed that the Apache multiplayer cockpit loads and stays running in this installation.** CrossOver's DLSS bridge is enabled; actual in-game DLSS upscaling and performance were not separately confirmed. The default recipe now uses **D3DMetal with the verified renderer guard and CrossOver's DLSS bridge**. Its renderer patch supports only the exact DLL identified below. A complete fresh-bottle installation, Steam, and VR have **not** been tested.
+The logged D3DMetal retry with this guard passed the previous initialization failure and reported DLSS initialization on 16 October. **The user then confirmed that the Apache multiplayer cockpit loads and stays running in this installation.** CrossOver's DLSS bridge is enabled; actual in-game DLSS upscaling and performance were not separately confirmed. The default recipe uses **D3DMetal with the verified renderer guard and CrossOver's DLSS bridge**. It supports only the exact DLLs identified below. A complete fresh-bottle installation, Steam, and VR have **not** been tested.
 
 ## Clean install using the script
 
@@ -94,14 +94,16 @@ The `msdmo` workaround also prevented the built-in **VoiceChat** module from loa
 
 ## D3DMetal renderer startup guard
 
-The supplied patch was reviewed as code, without running its separate installer. Disassembly confirms that `DX11Renderer::turnOffSpecificWarnings` calls `QueryInterface` for an optional Direct3D debug interface and reads the output pointer without checking its HRESULT. The integrated patch branches to the existing function exit when the query fails. It changes 13 bytes at file offset `0x1A83F` in `bin/dx11backend.dll`:
+Disassembly confirms that `DX11Renderer::turnOffSpecificWarnings` calls `QueryInterface` for an optional Direct3D debug interface and reads the output pointer without checking its HRESULT. The guard branches to the existing function exit when the query fails. Both verified versions change the same 13 bytes at file offset `0x1A83F` in `bin/dx11backend.dll`:
 
-| State | SHA-256 |
-| --- | --- |
-| Original DCS 2.9.30.28738 | `e66f5b1c8a2f22b909ddeddbd3e12049a58962035aeb544b32e5314509c54ae3` |
-| Patched | `389ffe5eb81341092ce3004eb4b86bfbfe3b7cf3dfb143b212223e7e8e968697` |
+| DCS version | Original DLL SHA-256 | Patched DLL SHA-256 |
+| --- | --- | --- |
+| 2.9.30.28738 | `e66f5b1c8a2f22b909ddeddbd3e12049a58962035aeb544b32e5314509c54ae3` | `389ffe5eb81341092ce3004eb4b86bfbfe3b7cf3dfb143b212223e7e8e968697` |
+| 2.9.34.31370 | `0b168b941975d87d27440036fbcb8469e06e31d89f03fee0bd1641cf209b5b49` | `514879d6dc11ce6ef804bfdb864351339bb0e0aa5c0472e86596e927397ad40b` |
 
-Setup checks the whole original DLL, patch-site bytes, and whole resulting DLL before writing. A matching installed patch is kept. An unknown or updated renderer stops D3DMetal configuration; the version number or filename alone is insufficient. The original goes into the same backup manifest as the other changes, and `--undo-compatibility` restores it. No game DLL is included in the repository or ZIP.
+Setup checks the whole original DLL, patch-site bytes, and whole resulting DLL before writing. For 2.9.34.31370 it also checks the target function's checksum. A matching installed patch is kept. An unknown or updated renderer stops D3DMetal configuration; the version number or filename alone is insufficient. New installations save the original in the backup manifest for `--undo-compatibility`. No game DLL is included in the repository or ZIP.
+
+The 2.9.34.31370 patch was tested on a local installation: the user entered a Su-25T training cockpit and the logged run exited normally. Other aircraft, multiplayer integrity checks, and long sessions have not been verified for this version.
 
 DCS updates or repairs can replace both the renderer patch and multiplayer guard. Never restore an older renderer over a game update. An unknown renderer needs a new investigation. `--graphics dxmt` selects the previous startup recipe and skips the renderer patch; it is available for comparison, but **DXMT still reproduced the Apache Metal assertion in this bottle**. Pass the same `--graphics dxmt` option to checks/previews when inspecting that recipe. Server integrity acceptance of the local renderer/Lua changes remains untested.
 
@@ -191,7 +193,7 @@ python3 setup_dcs_crossover.py --bottle "$HOME/Crossover/DCS World" \
 
 The preview reads files only. Undo requires DCS and its updater to be closed, checks all recovery files before changing any, and only restores/removes files with matching backups or ownership hashes. Pre-existing fonts with no setup ownership record are kept. Undo itself creates a recovery backup. If restoring the original renderer while D3DMetal is selected, it switches the backend to DXMT so the unpatched renderer is not launched with D3DMetal. Other bottle settings, DLL overrides, preferences, and prerequisites stay in place. A newer renderer from a game update is retained. A normal configuration run reapplies the selected recipe.
 
-The same undo command supports installations made by the former separate tools: it reads the matching `.blue-coalition-<hash>.bak` beside `mul_voicechat.lua` and `.dcs-crossover-setup/apache-font.json`. It also accepts the supplied D3DMetal installer's `.d3dmetal-original-2.9.30.28738` backup when its full original hash matches. Keep historical backups/receipts even though the separate helper scripts have been removed.
+The same undo command supports installations made by the former separate tools: it reads the matching `.blue-coalition-<hash>.bak` beside `mul_voicechat.lua` and `.dcs-crossover-setup/apache-font.json`. It also accepts the supplied D3DMetal installer's `.d3dmetal-original-2.9.30.28738` backup. For the earlier 2.9.34.31370 test installation, it can use `.dcs-crossover-setup/experimental-renderer-2.9.34.31370/<timestamp>/dx11backend.dll` with a matching receipt. Every renderer backup must match the selected version's full original hash. Keep historical backups and receipts.
 
 These backups **do not uninstall Visual C++ or reverse the DCS installation**. Keep the new clean bottle separate from your working bottle if you are testing a fresh installation. Downloads are cached under `<bottle>/.dcs-crossover-setup/downloads/`; shader and font files are checked against pinned SHA-256 hashes, while Visual C++ uses Microsoft's HTTPS download links and is verified after installation.
 
