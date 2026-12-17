@@ -45,7 +45,9 @@ python3 setup_dcs_crossover.py \
   --graphics d3dmetal --check
 ```
 
-看到 `PASS (configuration only)` 表示檔案和設定相符；它不保證每個任務都能正常運行。之後從 CrossOver 啟動此安裝的 `C:\Program Files\Eagle Dynamics\DCS World\bin\DCS.exe`。舊的 `bin-mt` 路徑未經此補丁驗證。
+看到 `PASS (configuration only)` 表示檔案和設定相符；它不保證每個任務都能正常運行。之後從 CrossOver 啟動此安裝的 `C:\Program Files\Eagle Dynamics\DCS World\bin\DCS.exe`。
+
+在測試用的 `2.9.34.31370` 安裝中，`bin/DCS.exe` 與 `bin-mt/DCS.exe` 的 SHA-256 完全相同。實際從 `bin/DCS.exe` 啟動的日誌明確顯示 `DCS/2.9.34.31370 (x86_64; MT; ...)`，並載入 `bin/dx11backend.dll`。因此此版本的 `bin/DCS.exe` **確實以 MT 模式運行**。兩個路徑會載入各自目錄的 renderer；本工具只驗證及補丁 `bin/dx11backend.dll`，`bin-mt/dx11backend.dll` 未打補丁，所以請使用 `bin/DCS.exe`。
 
 ## 還原與更新
 

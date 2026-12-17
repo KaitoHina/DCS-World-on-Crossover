@@ -58,7 +58,7 @@ The equivalent bottle entries are:
 "DXMT_ENABLE_NVEXT" = "1"
 ```
 
-The two DLSS keys are the settings used by CrossOver 26's own switch. Setup does not replace or modify CrossOver's application or graphics libraries. Use the patched `bin/DCS.exe` installation, rather than an older `bin-mt` installation.
+The two DLSS keys are the settings used by CrossOver 26's own switch. Setup does not replace or modify CrossOver's application or graphics libraries. In the tested DCS 2.9.34.31370 installation, `bin/DCS.exe` and `bin-mt/DCS.exe` have the same SHA-256, and a logged `bin/DCS.exe` run reports `MT`. Setup patches only `bin/dx11backend.dll`; launch `bin/DCS.exe` so DCS loads that guarded renderer, not the unpatched `bin-mt/dx11backend.dll`.
 
 Open **Wine Configuration → Libraries** in the bottle and add these exact DLL names and load orders. Alternatively, import these values into `HKEY_CURRENT_USER\Software\Wine\DllOverrides` using the bottle's Registry Editor:
 
